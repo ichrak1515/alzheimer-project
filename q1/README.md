@@ -4,6 +4,14 @@ Question : quel type de données (cognition, démographie, génétique,
 biomarqueurs LCR, IRM) prédit le mieux la conversion MCI → Alzheimer ?
 Chaque modalité est évaluée seule, avec les données disponibles à T0 uniquement.
 
+## Population commune
+
+Toutes les modalités sont évaluées sur **les mêmes 94 patients** MCI
+(34 convertisseurs, 60 stables), définis par `outputs/ids_94_patients.csv`
+(patients ayant une IRM T1 dans la fenêtre J-90 à J0).
+
+La liste est lue via `SAMPLE_RIDS_FILE` dans `_shared/config.py`.
+
 ## Structure
 
 ```
@@ -13,11 +21,11 @@ q1/
 │   ├── cohort.py            # cohorte, sélection au baseline, sauvegarde
 │   ├── evaluation.py        # modèles, validation croisée, métriques
 │   └── summarize.py         # comparaison finale des modalités
-├── 01_cognitive/            # MMSE, CDR, ADAS-Cog 13, MoCA
+├── 01_cognitive/            # MMSE, CDR, ADAS-Cog 13
 ├── 02_demographics/         # âge, sexe, éducation (PTDEMOG)
 ├── 03_genetique/            # génotype APOE (nombre d'allèles ε4 / ε2)
 ├── 04_biomarqueurs_lcr/     # Aβ42, tau, p-tau (Roche Elecsys)
-├── 05_imagerie_irm/         # FreeSurfer (UCSFFSX7), non fourni ici
+├── 05_imagerie_irm/         # FreeSurfer (UCSFFSX7) : hippocampe, entorhinal
 └── results/                 # sorties des modèles
 ```
 
@@ -36,6 +44,8 @@ done
 python _shared/summarize.py
 ```
 
+Sous PowerShell, utiliser la boucle `foreach` sur une seule ligne.
+
 Dépendances : `pandas numpy scikit-learn`.
 
 ## Règles appliquées
@@ -43,24 +53,42 @@ Dépendances : `pandas numpy scikit-learn`.
 - **Pas de fuite temporelle** : chaque mesure est rattachée à T0 (date DXSUM `bl`)
   à +/- 60 jours (`BASELINE_WINDOW_DAYS`). Aucune visite de suivi n'est utilisée.
 - **Pas de diagnostic dans les features** : le diagnostic définit la cible.
+- **Population identique** : `evaluation.py` garde tous les patients de la
+  population commune pour chaque modalité ; les valeurs manquantes ne sont pas
+  supprimées.
 - **Imputation et normalisation dans le pipeline** : elles sont apprises sur le
   fold d'entraînement uniquement.
 - **Codes sentinelles ADNI** (-1, -4) convertis en valeurs manquantes.
 - **Colonnes vides exclues** automatiquement, avec un avertissement.
 - **Validation** : 5 folds × 5 répétitions, stratifiée sur la cible.
 - **Modèles** : régression logistique (référence) et forêt aléatoire,
-  avec pondération des classes (converters ≈ 38 %).
+  avec pondération des classes (converters ≈ 36 %).
+
+## Effectifs réels par modalité
+
+Les 94 patients sont tous évalués, mais toutes les valeurs ne sont pas mesurées :
+
+| Modalité | Patients avec mesure réelle | Reste |
+|---|---|---|
+| Cognition | 94 / 94 | — |
+| Génétique | 94 / 94 | — |
+| Démographie | 82 / 94 | 12 imputés |
+| IRM (FreeSurfer) | 91 / 94 | 3 imputés |
+| LCR | 45 / 94 | 49 imputés |
+
+Les valeurs imputées (médiane apprise sur le fold d'entraînement) affaiblissent
+les modalités concernées, en particulier le LCR. À préciser dans les conclusions.
 
 ## Limites connues
 
-- Les fichiers fournis ne contiennent **pas** UCSFFSX7 (IRM), ni PET, ni plasma.
-  La modalité IRM est donc prête dans le code mais non évaluable pour l'instant.
-- **MoCA** : aucune mesure dans la fenêtre T0 pour cette extraction (début à m48).
+- **IRM** : 7 patients ont une mesure FreeSurfer prise de 8 à 29 jours après le
+  T1 retenu (84 sur 91 sont le même jour). Les deux restent dans la fenêtre de
+  ±60 jours autour de T0.
+- **MoCA** : absent de la table fournie, non utilisé.
 - **LCR** : Aβ40 vide dans cette extraction, donc le rapport Aβ42/Aβ40 est exclu.
-- Les effectifs diffèrent selon la modalité (ex. 48 patients pour le LCR).
-  Les scores ne sont donc pas strictement comparables entre modalités tant que
-  l'échantillon commun n'est pas utilisé. C'est à traiter avant la conclusion de RQ1.
-- Cohorte de 100 sujets : les écarts-types sont larges ; une différence de
-  quelques points d'AUROC n'est pas significative.
-- Les noms de colonnes FreeSurfer (ST29SV, ST88SV, ST24TA, ST83TA, ST10CV) sont
-  repris du projet et à vérifier dans DATADIC avant usage.
+- **Démographie** : AUROC inférieur à 0.5 (0.36 et 0.45). Avec ±0.08 et 94 patients,
+  ce résultat est proche du hasard et ne doit pas être interprété.
+- **Taille de l'échantillon** : 94 patients (34 convertisseurs). Les écarts-types
+  sont larges ; une différence de quelques points d'AUROC n'est pas significative.
+- **Noms de colonnes FreeSurfer** (ST29SV, ST88SV, ST24TA, ST83TA, ST10CV) repris
+  du projet : à vérifier dans DATADIC avant usage.
