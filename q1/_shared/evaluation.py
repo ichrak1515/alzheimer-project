@@ -87,7 +87,7 @@ def run_modality(name, features_path):
 
     feat_cols = [c for c in feats.columns if c != "RID"]
     # On ne garde que les patients ayant au moins une valeur de cette modalité
-    df = df.dropna(subset=feat_cols, how="all").reset_index(drop=True)
+    df = df.reset_index(drop=True)
     if df.empty:
         print("Aucun patient avec données pour cette modalité.")
         return None

@@ -19,10 +19,10 @@ COHORT_FILE = PROJECT_ROOT / "outputs" / "ADNI_MCI_AD_24M_cohort.csv"
 
 RESULTS_DIR = Q1_DIR / "results"
 
-# Échantillon commun de 100 patients (même liste pour toutes les modalités)
+# Population commune : les 94 patients avec IRM T1 dans J-90..J0
 USE_SAMPLE_100 = True
-SAMPLE_RIDS_FILE = Q1_DIR / "_shared" / "rids_100.csv"
-SAMPLE_PER_CLASS = 50
+SAMPLE_RIDS_FILE = Q1_DIR / "_shared" / "ids_94_patients.csv"
+SAMPLE_PER_CLASS = 50  # non utilisé avec les 94
 
 # Fenêtre autour de la date T0 (DXSUM bl) pour rattacher une mesure au baseline
 BASELINE_WINDOW_DAYS = 60
