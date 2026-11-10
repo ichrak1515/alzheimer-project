@@ -1,5 +1,11 @@
-model,0,1,2,3,4,5,6,7,8,9
-model,logreg,logreg,logreg,logreg,logreg,random_forest,random_forest,random_forest,random_forest,random_forest
-metric,AUROC,AUPRC,Sensibilite,Specificite,F1,AUROC,AUPRC,Sensibilite,Specificite,F1
-mean,0.816,0.8096987364716466,0.7120000000000001,0.784,0.7370122364735368,0.8216,0.8119174886345166,0.7760000000000001,0.768,0.7700260276359348
-std,0.08727351641057365,0.10387003202780117,0.11298967504452197,0.13127579111676813,0.07660643742589293,0.08933457710576946,0.10238292833974745,0.1392838827718412,0.13140268896284685,0.09311208184651741
+combination,n,n_pos,n_features,model,metric,mean,std
+cognitive+demographics+genetic,94,34,9,logreg,AUROC,0.8184126984126985,0.08727362467042453
+cognitive+demographics+genetic,94,34,9,logreg,AUPRC,0.7464315667214827,0.11472199242970144
+cognitive+demographics+genetic,94,34,9,logreg,Sensibilite,0.7666666666666666,0.16452708287006254
+cognitive+demographics+genetic,94,34,9,logreg,Specificite,0.7633333333333333,0.13960924303476735
+cognitive+demographics+genetic,94,34,9,logreg,F1,0.7007118437118436,0.11920398398951601
+cognitive+demographics+genetic,94,34,9,random_forest,AUROC,0.8389682539682539,0.10586248737937334
+cognitive+demographics+genetic,94,34,9,random_forest,AUPRC,0.7807479357669539,0.13762003274619924
+cognitive+demographics+genetic,94,34,9,random_forest,Sensibilite,0.7257142857142856,0.14419348511255287
+cognitive+demographics+genetic,94,34,9,random_forest,Specificite,0.7900000000000001,0.12056963563450392
+cognitive+demographics+genetic,94,34,9,random_forest,F1,0.6913839493839494,0.09950067772808191

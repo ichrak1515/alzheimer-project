@@ -1,12 +1,8 @@
+"""RQ2 : cognition + démographie + génétique."""
 
-from pathlib import Path
 import sys
-
+from pathlib import Path
 import pandas as pd
-
-
-# Q2 — Cognition + Démographie + Génétique
-
 
 HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = HERE.parent.parent
@@ -17,102 +13,84 @@ sys.path.insert(0, str(Q1_DIR / "_shared"))
 from cohort import load_cohort
 from evaluation import cross_validate
 
+# Modalités de Q1 à fusionner : (nom, dossier). Les colonnes sont lues
+# directement dans chaque features.csv (aucun nom de variable écrit à la main).
+MODALITIES = [
+    ("cognition", "01_cognitive"),
+    ("demographie", "02_demographics"),
+    ("genetique", "03_genetique"),
+]
 
-def load_features(modality, filename="features.csv"):
-    path = Q1_DIR / modality / "data" / filename
+RESULTS_DIR = HERE / "results"
 
+
+def load_features(folder):
+    path = Q1_DIR / folder / "data" / "features.csv"
     if not path.exists():
-        raise FileNotFoundError(f"Fichier introuvable : {path}")
-
-    df = pd.read_csv(path)
-
-    if "RID" not in df.columns:
-        raise ValueError(f"Colonne RID absente dans {path}")
-
-    if df["RID"].duplicated().any():
-        raise ValueError(f"RID en double dans {path}")
-
-    return df
+        raise FileNotFoundError(
+            f"Fichier absent : {path}\n"
+            "Exécute d'abord le preprocessing.py de Q1."
+        )
+    features = pd.read_csv(path)
+    if "RID" not in features.columns:
+        raise ValueError(f"Colonne RID absente : {path}")
+    if features["RID"].duplicated().any():
+        raise ValueError(f"RID dupliqués dans {path}")
+    return features
 
 
 def main():
-    print("=" * 70)
-    print("Q2 — COGNITION + DÉMOGRAPHIE + GÉNÉTIQUE")
-    print("=" * 70)
+    print("=" * 60)
+    print("RQ2 — COGNITION + DÉMOGRAPHIE + GÉNÉTIQUE")
+    print("=" * 60)
 
-    cohort = load_cohort()
+    # Les 94 patients de Q1 : on n'en retire aucun, les manquants
+    # sont imputés dans la validation croisée (comme dans q1)
+    cohort = load_cohort()[["RID", "target"]]
+    df = cohort.copy()
 
-    cognitive = load_features("01_cognitive")
-    demographics = load_features("02_demographics")
-    genetics = load_features("03_genetique")
+    feature_cols = []
+    for label, folder in MODALITIES:
+        features = load_features(folder)
+        cols = [c for c in features.columns if c != "RID"]
+        if not cols:
+            raise ValueError(f"Aucune variable dans {folder}")
 
-    df = cohort.merge(cognitive, on="RID", how="inner")
-    df = df.merge(demographics, on="RID", how="inner")
-    df = df.merge(genetics, on="RID", how="inner")
+        duplicates = set(cols) & set(feature_cols)
+        if duplicates:
+            raise ValueError(f"Colonnes communes aux modalités : {sorted(duplicates)}")
 
-    modality_features = {
-        "cognition": ["mmse", "cdr_sb", "cdr_global", "adas13"],
-        "demographie": ["age", "sexe_femme", "education"],
-        "genetique": ["n_e4", "n_e2"],
-    }
+        df = df.merge(features, on="RID", how="left")
+        feature_cols += cols
 
-    for modality, cols in modality_features.items():
-        missing = [col for col in cols if col not in df.columns]
-        if missing:
-            raise ValueError(
-                f"Variables absentes pour {modality} : {missing}"
-            )
+        n_cov = df[cols].notna().any(axis=1).sum()
+        print(f"Couverture {label:<12s} : {n_cov}/{len(cohort)}   {cols}")
 
-    feature_cols = (
-        modality_features["cognition"]
-        + modality_features["demographie"]
-        + modality_features["genetique"]
-    )
-
-    # Cohorte avec au moins une valeur observée dans chaque modalité.
-    for modality, cols in modality_features.items():
-        df = df[df[cols].notna().any(axis=1)]
-
-    df = df.dropna(subset=["target"])
+    # Garde-fou : même population que q1
+    if len(df) != len(cohort):
+        raise ValueError(f"n={len(df)} au lieu de {len(cohort)}")
 
     X = df[feature_cols]
     y = df["target"].astype(int).to_numpy()
 
-    print(f"\nPatients retenus : {len(df)}")
-    print(f"Convertisseurs : {(y == 1).sum()}")
-    print(f"Patients stables : {(y == 0).sum()}")
-    print(f"Nombre de variables : {len(feature_cols)}")
-    print(f"Variables : {feature_cols}")
+    print(f"\nPatients : {len(df)}")
+    print(f"Convertisseurs : {int(y.sum())}")
+    print(f"Patients stables : {int((y == 0).sum())}")
+    print(f"Variables ({len(feature_cols)}) : {feature_cols}")
 
-    if len(set(y)) != 2:
-        raise ValueError("Il faut les deux classes pour évaluer les modèles.")
+    res = cross_validate(X, y)
+    res.insert(0, "combination", "cognitive+demographics+genetic")
+    res.insert(1, "n", len(df))
+    res.insert(2, "n_pos", int(y.sum()))
+    res.insert(3, "n_features", len(feature_cols))
 
-    results = cross_validate(X, y)
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    output = RESULTS_DIR / "cognitive_demographics_genetique_results.csv"
+    res.to_csv(output, index=False)
 
-    print("\nRÉSULTATS")
-    print("-" * 70)
-
-    for model_name, metrics in results.items():
-        print(f"\n{model_name}")
-        for metric, value in metrics.items():
-            if isinstance(value, (int, float)):
-                print(f"  {metric}: {value:.6f}")
-            else:
-                print(f"  {metric}: {value}")
-
-    output_dir = HERE / "results"
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    rows = []
-    for model_name, metrics in results.items():
-        row = {"model": model_name}
-        row.update(metrics)
-        rows.append(row)
-
-    output_path = output_dir / "cognitive_demographics_genetique_results.csv"
-    pd.DataFrame(rows).to_csv(output_path, index=False)
-
-    print(f"\nRésultats enregistrés : {output_path}")
+    print("\nRésultats :")
+    print(res.to_string(index=False))
+    print(f"\nFichier sauvegardé : {output}")
 
 
 if __name__ == "__main__":

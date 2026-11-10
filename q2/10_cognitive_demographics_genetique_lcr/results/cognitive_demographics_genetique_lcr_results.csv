@@ -1,0 +1,11 @@
+combination,n,n_pos,n_features,model,metric,mean,std
+cognitive+demographics+genetic+lcr,94,34,12,logreg,AUROC,0.8058730158730159,0.08253562833449818
+cognitive+demographics+genetic+lcr,94,34,12,logreg,AUPRC,0.7285184375226392,0.11217091270450286
+cognitive+demographics+genetic+lcr,94,34,12,logreg,Sensibilite,0.7438095238095237,0.16005597093579343
+cognitive+demographics+genetic+lcr,94,34,12,logreg,Specificite,0.7566666666666667,0.13802509165338717
+cognitive+demographics+genetic+lcr,94,34,12,logreg,F1,0.6813043241588133,0.08668952317972889
+cognitive+demographics+genetic+lcr,94,34,12,random_forest,AUROC,0.8231746031746031,0.10817635485971444
+cognitive+demographics+genetic+lcr,94,34,12,random_forest,AUPRC,0.770007985241289,0.13412878560704286
+cognitive+demographics+genetic+lcr,94,34,12,random_forest,Sensibilite,0.7085714285714285,0.1689581699407292
+cognitive+demographics+genetic+lcr,94,34,12,random_forest,Specificite,0.7866666666666667,0.1274754878398196
+cognitive+demographics+genetic+lcr,94,34,12,random_forest,F1,0.6770799994639003,0.11742565248241056

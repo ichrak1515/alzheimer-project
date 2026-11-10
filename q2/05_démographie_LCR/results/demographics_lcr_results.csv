@@ -1,0 +1,11 @@
+combination,n,n_pos,n_features,model,metric,mean,std
+demographics+lcr,94,34,6,logreg,AUROC,0.5327380952380952,0.11365154300726915
+demographics+lcr,94,34,6,logreg,AUPRC,0.4632473457137323,0.1158478115877193
+demographics+lcr,94,34,6,logreg,Sensibilite,0.6847619047619047,0.2096365136994014
+demographics+lcr,94,34,6,logreg,Specificite,0.3666666666666667,0.10206207261596577
+demographics+lcr,94,34,6,logreg,F1,0.4807823927018973,0.12196491342914106
+demographics+lcr,94,34,6,random_forest,AUROC,0.5559920634920635,0.14838676721512367
+demographics+lcr,94,34,6,random_forest,AUPRC,0.5233983946909643,0.12088743417270527
+demographics+lcr,94,34,6,random_forest,Sensibilite,0.5666666666666667,0.18997951116802894
+demographics+lcr,94,34,6,random_forest,Specificite,0.49000000000000005,0.1508463775820607
+demographics+lcr,94,34,6,random_forest,F1,0.45413956597238325,0.12593338310769042

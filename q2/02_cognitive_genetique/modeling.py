@@ -1,14 +1,8 @@
-
-"""RQ2 — Fusion des modalités COGNITIVE + GÉNÉTIQUE."""
+"""RQ2 : cognition + génétique."""
 
 import sys
 from pathlib import Path
-
 import pandas as pd
-
-
-# 1. Chemins du projet
-
 
 HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = HERE.parent.parent
@@ -19,116 +13,92 @@ sys.path.insert(0, str(Q1_DIR / "_shared"))
 from cohort import load_cohort
 from evaluation import cross_validate
 
-
-
-# 2. Chargement des données Q1
-
-
-COGNITIVE_PATH = Q1_DIR / "01_cognitive" / "data" / "features.csv"
-GENETIC_PATH = Q1_DIR / "03_genetique" / "data" / "features.csv"
-
-for path in [COGNITIVE_PATH, GENETIC_PATH]:
-    if not path.exists():
-        raise FileNotFoundError(f"Fichier introuvable : {path}")
-
-cognitive = pd.read_csv(COGNITIVE_PATH)
-genetic = pd.read_csv(GENETIC_PATH)
-
-cohort = load_cohort()
-
-print("=" * 60)
-print("RQ2 — COGNITION + GÉNÉTIQUE")
-print("=" * 60)
-
-
-
-# 3. Vérification des identifiants
-for name, data in [
-    ("Cognition", cognitive),
-    ("Génétique", genetic),
-]:
-    if "RID" not in data.columns:
-        raise ValueError(f"La colonne RID est absente de {name}.")
-
-    if data["RID"].duplicated().any():
-        raise ValueError(
-            f"Des RID sont dupliqués dans les données {name}."
-        )
-
-# Colonnes explicatives de chaque modalité
-cognitive_cols = [c for c in cognitive.columns if c != "RID"]
-genetic_cols = [c for c in genetic.columns if c != "RID"]
-
-if not cognitive_cols:
-    raise ValueError("Aucune variable cognitive trouvée.")
-
-if not genetic_cols:
-    raise ValueError("Aucune variable génétique trouvée.")
-
-overlap = set(cognitive_cols) & set(genetic_cols)
-if overlap:
-    raise ValueError(
-        f"Variables présentes dans les deux modalités : {overlap}"
-    )
-
-
-
-# 4. Fusion des modalités
-
-
-df = cohort.merge(cognitive, on="RID", how="inner")
-df = df.merge(genetic, on="RID", how="inner")
-
-
-mask = (
-    df[cognitive_cols].notna().any(axis=1)
-    & df[genetic_cols].notna().any(axis=1)
+# Fichiers produits par les preprocessing.py de Q1
+COGNITIVE_FILE = (
+    Q1_DIR / "01_cognitive" / "data" / "features.csv"
+)
+GENETIC_FILE = (
+    Q1_DIR / "03_genetique" / "data" / "features.csv"
 )
 
-df = df.loc[mask].copy().reset_index(drop=True)
-
-feature_cols = cognitive_cols + genetic_cols
-
-X = df[feature_cols]
-y = df["target"].astype(int).to_numpy()
-
-# Vérifications avant la validation croisée
-if y.size == 0:
-    raise ValueError("Aucun patient utilisable après la fusion.")
-
-if pd.Series(y).nunique() < 2:
-    raise ValueError("Il faut des patients convertisseurs et stables.")
-
-print(f"\nPatients retenus : {len(df)}")
-print(f"Convertisseurs : {(y == 1).sum()}")
-print(f"Patients stables : {(y == 0).sum()}")
-print(f"Variables cognitives : {cognitive_cols}")
-print(f"Variables génétiques : {genetic_cols}")
-print(f"Nombre total de variables : {len(feature_cols)}")
-
-
-# 5. Entraînement et évaluation
-
-
-results = cross_validate(X, y)
-
-results.insert(0, "combination", "cognitive+genetic")
-results.insert(1, "n", len(df))
-results.insert(2, "n_pos", int((y == 1).sum()))
-results.insert(3, "n_features", len(feature_cols))
-
-print("\nRésultats :")
-print(results.to_string(index=False))
-
-
-
-# 6. Sauvegarde des résultats
-
-
 RESULTS_DIR = HERE / "results"
-RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-output_path = RESULTS_DIR / "cognitive_genetique_results.csv"
-results.to_csv(output_path, index=False)
 
-print(f"\nFichier sauvegardé : {output_path}")
+def main():
+    # Charger la cohorte et les étiquettes de Q1
+    cohort = load_cohort()[["RID", "target"]]
+
+    # Charger les deux modalités
+    for path in [COGNITIVE_FILE, GENETIC_FILE]:
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Fichier absent : {path}\n"
+                "Exécute d'abord le preprocessing.py de Q1."
+            )
+
+    cognitive = pd.read_csv(COGNITIVE_FILE)
+    genetic = pd.read_csv(GENETIC_FILE)
+
+    # Vérifier qu'il existe une seule ligne par patient
+    for name, features in [
+        ("cognitive", cognitive),
+        ("genetic", genetic),
+    ]:
+        if features["RID"].duplicated().any():
+            raise ValueError(
+                f"RID dupliqués dans les features {name}."
+            )
+
+    # Garder les 94 patients de la cohorte : les manquants sont imputés
+    # dans la validation croisée (comme dans q1)
+    df = cohort.merge(cognitive, on="RID", how="left")
+    df = df.merge(genetic, on="RID", how="left")
+
+    cognitive_cols = [c for c in cognitive.columns if c != "RID"]
+    genetic_cols = [c for c in genetic.columns if c != "RID"]
+
+    duplicates = set(cognitive_cols) & set(genetic_cols)
+    if duplicates:
+        raise ValueError(f"Colonnes communes aux modalités : {sorted(duplicates)}")
+
+    feature_cols = cognitive_cols + genetic_cols
+
+    # Garde-fou : même population que q1
+    if len(df) != len(cohort):
+        raise ValueError(f"n={len(df)} au lieu de {len(cohort)}")
+
+    # Couverture de chaque modalité (patients avec au moins une valeur)
+    n_a = df[cognitive_cols].notna().any(axis=1).sum()
+    n_b = df[genetic_cols].notna().any(axis=1).sum()
+    print(f"Couverture cognitives : {n_a}/{len(df)}")
+    print(f"Couverture génétiques : {n_b}/{len(df)}")
+
+    X = df[feature_cols]
+    y = df["target"].astype(int).to_numpy()
+
+    print("=" * 60)
+    print("RQ2 — COGNITION + GÉNÉTIQUE")
+    print("=" * 60)
+    print(f"Patients : {len(df)}")
+    print(f"Convertisseurs : {int(y.sum())}")
+    print(f"Patients stables : {int((y == 0).sum())}")
+    print(f"Variables cognitives : {cognitive_cols}")
+    print(f"Variables génétiques : {genetic_cols}")
+
+    res = cross_validate(X, y)
+    res.insert(0, "combination", "cognitive+genetic")
+    res.insert(1, "n", len(df))
+    res.insert(2, "n_pos", int(y.sum()))
+    res.insert(3, "n_features", len(feature_cols))
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    output = RESULTS_DIR / "cognitive_genetique_results.csv"
+    res.to_csv(output, index=False)
+
+    print("\nRésultats :")
+    print(res.to_string(index=False))
+    print(f"\nFichier sauvegardé : {output}")
+
+
+if __name__ == "__main__":
+    main()
