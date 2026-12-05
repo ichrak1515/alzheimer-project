@@ -1,7 +1,6 @@
-"""RQ2 : ablation des modalités (modèle complet, puis une modalité retirée à la fois)."""
 
-import sys
 from pathlib import Path
+import sys
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
@@ -15,67 +14,84 @@ from evaluation import cross_validate
 
 
 # ============================================================
-# 1. MODALITÉS (dossiers de Q1)
+# 1. MODALITÉS ET VARIABLES
 # ============================================================
 
 MODALITIES = {
-    "cognition": "01_cognitive",
-    "demographie": "02_demographics",
-    "genetique": "03_genetique",
-    "lcr": "04_biomarqueurs_lcr",
+    "cognition": (
+        "01_cognitive",
+        ["mmse", "cdr_sb", "cdr_global", "adas13"],
+    ),
+    "demographie": (
+        "02_demographics",
+        ["age", "sexe_femme", "education"],
+    ),
+    "genetique": (
+        "03_genetique",
+        ["n_e4", "n_e2"],
+    ),
+    "lcr": (
+        "04_biomarqueurs_lcr",
+        ["abeta40", "abeta42", "abeta42_40",
+         "tau_log", "ptau_log"],
+    ),
 }
-
-RESULTS_DIR = HERE / "results"
 
 
 def load_features(folder):
     path = Q1_DIR / folder / "data" / "features.csv"
+
     if not path.exists():
-        raise FileNotFoundError(
-            f"Fichier absent : {path}\n"
-            "Exécute d'abord le preprocessing.py de Q1."
-        )
+        raise FileNotFoundError(f"Fichier introuvable : {path}")
+
     features = pd.read_csv(path)
+
     if "RID" not in features.columns:
         raise ValueError(f"Colonne RID absente : {path}")
+
     if features["RID"].duplicated().any():
-        raise ValueError(f"RID dupliqués dans {path}")
+        raise ValueError(f"RID en double : {path}")
+
     return features
 
 
 # ============================================================
-# 2. COHORTE COMMUNE : les 94 patients de Q1, sans filtre
+# 2. CONSTRUIRE UNE COHORTE COMMUNE
 # ============================================================
 
 def prepare_cohort():
-    cohort = load_cohort()[["RID", "target"]]
-    if cohort["RID"].duplicated().any():
+    df = load_cohort().copy()
+
+    if df["RID"].duplicated().any():
         raise ValueError("RID dupliqués dans la cohorte initiale.")
 
-    df = cohort.copy()
-    cols_by_modality = {}
-    all_cols = []
+    feature_cols = {}
 
-    for name, folder in MODALITIES.items():
+    for name, (folder, cols) in MODALITIES.items():
         features = load_features(folder)
-        cols = [c for c in features.columns if c != "RID"]
 
-        duplicates = set(cols) & set(all_cols)
-        if duplicates:
-            raise ValueError(f"Colonnes communes aux modalités : {sorted(duplicates)}")
+        missing = [col for col in cols if col not in features.columns]
+        if missing:
+            raise ValueError(
+                f"Variables absentes ({name}) : {missing}"
+            )
 
-        df = df.merge(features, on="RID", how="left")
-        cols_by_modality[name] = cols
-        all_cols += cols
+        # Même logique que Q2-10 : fusion interne
+        df = df.merge(features, on="RID", how="inner")
 
-        n_cov = df[cols].notna().any(axis=1).sum()
-        print(f"Couverture {name:<12s} : {n_cov}/{len(cohort)}   {cols}")
+        # Même règle de disponibilité pour chaque modalité
+        df = df[df[cols].notna().any(axis=1)].copy()
 
-    if len(df) != len(cohort):
-        raise ValueError(f"n={len(df)} au lieu de {len(cohort)}")
+        feature_cols[name] = cols
+
+    df = df.dropna(subset=["target"]).copy()
+
+    if df["RID"].duplicated().any():
+        raise ValueError("Des RID sont dupliqués après les fusions.")
 
     df = df.sort_values("RID").reset_index(drop=True)
-    return df, cols_by_modality
+
+    return df, feature_cols
 
 
 # ============================================================
@@ -87,64 +103,91 @@ def main():
     print("Q2 — ABLATION DES MODALITÉS")
     print("=" * 70)
 
-    df, cols_by_modality = prepare_cohort()
+    df, feature_cols = prepare_cohort()
+
     y = df["target"].astype(int).to_numpy()
 
     if len(set(y)) != 2:
         raise ValueError("Les deux classes sont nécessaires.")
 
     print(f"\nPatients communs : {len(df)}")
-    print(f"Convertisseurs : {int((y == 1).sum())}")
-    print(f"Patients stables : {int((y == 0).sum())}")
+    print(f"Convertisseurs : {(y == 1).sum()}")
+    print(f"Patients stables : {(y == 0).sum()}")
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    df[["RID", "target"]].to_csv(RESULTS_DIR / "cohorte_ablation_rids.csv", index=False)
+    # Sauvegarder les patients exacts utilisés
+    output_dir = HERE / "results"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    df[["RID", "target"]].to_csv(
+        output_dir / "cohorte_ablation_rids.csv",
+        index=False,
+    )
 
     experiments = {
-        "complet": ["cognition", "demographie", "genetique", "lcr"],
-        "sans_cognition": ["demographie", "genetique", "lcr"],
-        "sans_demographie": ["cognition", "genetique", "lcr"],
-        "sans_genetique": ["cognition", "demographie", "lcr"],
-        "sans_lcr": ["cognition", "demographie", "genetique"],
+        "complet": [
+            "cognition", "demographie", "genetique", "lcr"
+        ],
+        "sans_cognition": [
+            "demographie", "genetique", "lcr"
+        ],
+        "sans_demographie": [
+            "cognition", "genetique", "lcr"
+        ],
+        "sans_genetique": [
+            "cognition", "demographie", "lcr"
+        ],
+        "sans_lcr": [
+            "cognition", "demographie", "genetique"
+        ],
     }
 
     all_results = []
+
     for experiment, modalities in experiments.items():
-        cols = [c for m in modalities for c in cols_by_modality[m]]
+        cols = [
+            col
+            for modality in modalities
+            for col in feature_cols[modality]
+        ]
+
+        X = df[cols]
 
         print("\n" + "-" * 70)
         print(f"Expérience : {experiment}")
         print(f"Modalités : {' + '.join(modalities)}")
         print(f"Nombre de variables : {len(cols)}")
 
-        res = cross_validate(df[cols], y)
-        res.insert(0, "experience", experiment)
-        res.insert(1, "modalites", " + ".join(modalities))
-        res["n_patients"] = len(df)
-        res["n_variables"] = len(cols)
+        results = cross_validate(X, y)
+        results.insert(0, "experience", experiment)
+        results.insert(1, "modalites", " + ".join(modalities))
+        results["n_patients"] = len(df)
+        results["n_variables"] = len(cols)
 
-        print(res.to_string(index=False))
-        all_results.append(res)
+        print(results.to_string(index=False))
 
-    final = pd.concat(all_results, ignore_index=True)
-    details_path = RESULTS_DIR / "ablation_details.csv"
-    final.to_csv(details_path, index=False)
+        all_results.append(results)
 
-    # Résumé : AUROC moyen ± écart-type, une ligne par expérience
-    auroc = final[final["metric"] == "AUROC"].copy()
-    auroc["AUROC"] = auroc["mean"].round(3).astype(str) + " ± " + auroc["std"].round(3).astype(str)
-    summary = auroc.pivot(index="experience", columns="model", values="AUROC")
-    summary = summary.reindex(list(experiments))
-    summary_path = RESULTS_DIR / "ablation_summary.csv"
-    summary.to_csv(summary_path)
+    # Regrouper et sauvegarder tous les résultats
+    final_results = pd.concat(all_results, ignore_index=True)
+
+    details_path = output_dir / "ablation_details.csv"
+    final_results.to_csv(details_path, index=False)
 
     print("\n" + "=" * 70)
-    print("COMPARAISON DES AUROC (moyenne ± écart-type)")
+    print("COMPARAISON DES AUROC")
     print("=" * 70)
-    print(summary.to_string())
 
-    print(f"\nRID : {RESULTS_DIR / 'cohorte_ablation_rids.csv'}")
-    print(f"Détails : {details_path}")
+    auroc = final_results[
+        final_results["metric"] == "AUROC"
+    ][["experience", "model", "mean", "std"]]
+
+    print(auroc.to_string(index=False))
+
+    summary_path = output_dir / "ablation_summary.csv"
+    final_results.to_csv(summary_path, index=False)
+
+    print(f"\nRID : {output_dir / 'cohorte_ablation_rids.csv'}")
+    print(f"Résultats : {details_path}")
     print(f"Résumé : {summary_path}")
 
 

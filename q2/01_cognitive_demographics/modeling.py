@@ -49,26 +49,37 @@ def main():
             raise ValueError(
                 f"RID dupliqués dans les features {name}."
             )
-    # Garder les 94 patients de la cohorte : les manquants sont imputés
-    # dans la validation croisée (comme dans q1)
-    df = cohort.merge(cognitive, on="RID", how="left")
-    df = df.merge(demographics, on="RID", how="left")
 
-    cognitive_cols = [c for c in cognitive.columns if c != "RID"]
-    demographic_cols = [c for c in demographics.columns if c != "RID"]
+    # Fusionner les deux modalités sur RID
+    df = cohort.merge(cognitive, on="RID", how="inner")
+    df = df.merge(
+        demographics, on="RID", how="inner",
+        suffixes=("_cognitive", "_demographics")
+    )
 
+    cognitive_cols = [
+        c for c in cognitive.columns if c != "RID"
+    ]
+    demographic_cols = [
+        c for c in demographics.columns if c != "RID"
+    ]
+
+    # Vérifier les colonnes dupliquées entre modalités
     duplicates = set(cognitive_cols) & set(demographic_cols)
     if duplicates:
-        raise ValueError(f"Colonnes communes aux modalités : {sorted(duplicates)}")
+        raise ValueError(
+            f"Colonnes communes aux modalités : {sorted(duplicates)}"
+        )
 
     feature_cols = cognitive_cols + demographic_cols
 
-    # Garde-fou : même population que q1
-    if len(df) != len(cohort):
-        raise ValueError(f"n={len(df)} au lieu de {len(cohort)}")
-    n_cov = df[feature_cols].notna().any(axis=1).sum()
-    print(f"Patients avec au moins une valeur : {n_cov}/{len(df)}")
-   
+    # Conserver les patients ayant au moins une donnée
+    # dans chacune des deux modalités
+    mask = (
+        df[cognitive_cols].notna().any(axis=1)
+        & df[demographic_cols].notna().any(axis=1)
+    )
+    df = df.loc[mask].reset_index(drop=True)
 
     X = df[feature_cols]
     y = df["target"].astype(int).to_numpy()
