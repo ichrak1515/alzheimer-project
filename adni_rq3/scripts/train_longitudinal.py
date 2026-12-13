@@ -40,7 +40,10 @@ from src.models.longitudinal_model import LongitudinalModel
 from src.evaluation.metrics import (
     compute_metrics, bootstrap_ci, get_roc_curve, get_pr_curve
 )
-from src.ops.tracking import start_run, log_config, log_metrics, log_artifact, end_run
+from src.ops.tracking import (
+    start_run, log_config, log_metrics, log_ci_metrics,
+    log_training_history, log_artifact, log_pytorch_model, end_run,
+)
 from src.evaluation.visualizations import (
     plot_roc_curves, plot_pr_curves, plot_metric_comparison,
     plot_confusion_matrix, plot_training_curves,
@@ -77,15 +80,20 @@ def main():
     cfg = load_config(args.config)
     long_cfg = cfg.get('longitudinal', {})
     model_type = args.model_type or long_cfg.get('model_type', 'GRU')
-    start_run('ADNI_RQ3', f'{model_type}_longitudinal')
-    log_config(cfg)
-    try:
-        import mlflow
-        mlflow.log_param('model_type', model_type)
-        mlflow.log_param('pipeline_type', 'longitudinal')
-        mlflow.log_param('data_source', 'real_ADNI')
-    except Exception:
-        pass
+    start_run(
+        'ADNI_RQ3',
+        f'{model_type}_Longitudinal',
+        tags={
+            'model_name': f'{model_type}_Longitudinal',
+            'model_family': 'rnn',
+            'modality': 'longitudinal_12m',
+            'cohort': 'ADNI_CDR_ITEM',
+            'landmark_months': cfg.get('cohort', {}).get('landmark_month'),
+        },
+    )
+    log_config(cfg.get('cohort', {}), prefix='cohort')
+    log_config(cfg.get('split', {}), prefix='split')
+    log_config({**long_cfg, 'model_type': model_type}, prefix='model')
 
     data_dir = args.data_dir or cfg['data']['raw_dir']
     results_dir = args.results_dir or cfg['data']['results_dir']
@@ -109,11 +117,13 @@ def main():
     # ── 2. Cohort definition ──────────────────────────────────────────────────
     logger.info('=== Step 2: Defining MCI cohort ===')
     cohort_cfg = cfg.get('cohort', {})
+    landmark_month = cohort_cfg.get('landmark_month')
     labels_df, long_df = define_cohort(
         merged_df,
         dxsum_df=dxsum_df,
         min_visits=cohort_cfg.get('min_visits', 2),
         require_followup_months=cohort_cfg.get('require_followup_months', 6),
+        landmark_month=landmark_month,
     )
     validate_labels(labels_df)
 
@@ -148,7 +158,8 @@ def main():
     # Use the same observed feature schema for sequences; otherwise an
     # all-missing training column causes a shape mismatch during scaling.
     X_seq, masks, y_seq, all_rids = build_sequence_features(
-        long_df, labels_df, pipeline.feature_names_, max_seq_len=max_seq_len
+        long_df, labels_df, pipeline.feature_names_,
+        max_seq_len=max_seq_len, landmark_month=landmark_month,
     )
 
     # Scale sequences
@@ -195,6 +206,10 @@ def main():
     logger.info('=== Step 6: Evaluating on test set ===')
     y_prob = model.predict_proba(X_test_arr, m_test)
     y_pred = (y_prob >= 0.5).astype(int)
+    preds_dir = os.path.join(results_dir, 'predictions')
+    os.makedirs(preds_dir, exist_ok=True)
+    np.savez(os.path.join(preds_dir, f'{model.name}.npz'),
+             y_true=y_test, y_prob=y_prob)
 
     metrics = compute_metrics(y_test, y_pred, y_prob)
     ci = bootstrap_ci(y_test, y_prob,
@@ -264,10 +279,35 @@ def main():
         for name, values in prior.items()
     ]).to_csv(os.path.join(results_dir, 'longitudinal_metrics.csv'), index=False)
 
-    log_metrics(metrics, prefix=model.name)
-    log_artifact(os.path.join(results_dir, 'longitudinal_results.json'))
-    log_artifact(os.path.join(results_dir, 'longitudinal_metrics.csv'))
-    log_artifact(os.path.join(models_dir, f'{model.name}.pt'))
+    log_config({
+        'n_train': int(X_train.shape[0]),
+        'n_val': int(X_val_arr.shape[0]),
+        'n_test': int(X_test_arr.shape[0]),
+        'n_features': int(X_train.shape[2]),
+        'max_seq_len': int(max_seq_len),
+        'features': pipeline.feature_names_,
+        'converter_rate_test': round(float(y_test.mean()), 4),
+    }, prefix='dataset')
+
+    log_metrics(metrics)
+    log_ci_metrics(ci)
+    log_metrics({'best_epoch': float(model.best_epoch_)})
+    log_training_history(model.train_losses_, model.val_losses_)
+
+    for fig_name in (
+        f'roc_{model.name}.png',
+        f'pr_{model.name}.png',
+        f'cm_{model.name}.png',
+        f'loss_{model.name}.png',
+    ):
+        log_artifact(os.path.join(figures_dir, fig_name), artifact_path='figures')
+
+    log_artifact(longitudinal_path, artifact_path='reports')
+    log_artifact(os.path.join(results_dir, 'longitudinal_metrics.csv'), artifact_path='reports')
+    log_artifact(os.path.join(preds_dir, f'{model.name}.npz'), artifact_path='predictions')
+    ckpt_path = os.path.join(models_dir, f'{model.name}.pt')
+    log_artifact(ckpt_path, artifact_path='models')
+    log_pytorch_model(getattr(model, 'net_', None), name='mlflow_model')
     end_run()
     logger.info('=== Longitudinal training complete ===')
     return out

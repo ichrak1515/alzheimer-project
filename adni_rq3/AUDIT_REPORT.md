@@ -8,7 +8,7 @@ The project was audited against the requirements in `README.md`: define an MCI b
 
 ## Data actually used
 
-The archive contains:copy /Y "FULL_PATH_TO_YOUR_CORRECTED_FILE.csv" "outputs\ADNI_files_summary.csv"
+The archive contains:
 
 
 

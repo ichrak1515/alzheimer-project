@@ -25,7 +25,10 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.evaluation.visualizations import plot_metric_comparison, PALETTE
+from sklearn.metrics import roc_auc_score
+from src.evaluation.metrics import get_roc_curve
+from src.evaluation.visualizations import plot_metric_comparison, plot_roc_curves, PALETTE
+from src.ops.tracking import start_run, log_metrics, log_tags, log_artifact, end_run
 
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s [%(levelname)s] %(message)s')
@@ -44,7 +47,7 @@ METRICS_TO_SHOW = ['roc_auc', 'average_precision', 'balanced_accuracy',
 
 def load_results(results_dir: str) -> dict:
     combined = {}
-    for fname in ('baseline_results.json', 'longitudinal_results.json'):
+    for fname in ('baseline_results.json', 'longitudinal_results.json', 'mri_results.json'):
         fpath = os.path.join(results_dir, fname)
         if os.path.exists(fpath):
             with open(fpath) as f:
@@ -70,9 +73,29 @@ def build_summary_table(results: dict) -> pd.DataFrame:
 
 
 def plot_combined_roc(results_dir: str, figures_dir: str):
-    """Re-draw ROC curves from saved probability arrays if available."""
-    # This would load saved y_prob arrays; for now we plot AUC bars
-    pass
+    """Re-draw overlaid ROC curves from saved probability arrays if available."""
+    preds_dir = os.path.join(results_dir, 'predictions')
+    if not os.path.isdir(preds_dir):
+        return
+    roc_data = {}
+    for npz_path in sorted(Path(preds_dir).glob('*.npz')):
+        data = np.load(npz_path)
+        y_true = data['y_true']
+        y_prob = data['y_prob']
+        if len(np.unique(y_true)) < 2:
+            continue
+        fpr, tpr, _ = get_roc_curve(y_true, y_prob)
+        roc_data[npz_path.stem] = {
+            'fpr': fpr,
+            'tpr': tpr,
+            'auc': float(roc_auc_score(y_true, y_prob)),
+        }
+    if roc_data:
+        plot_roc_curves(
+            roc_data,
+            os.path.join(figures_dir, 'rq3_combined_roc.png'),
+            title='Combined ROC Curves – All Models',
+        )
 
 
 def plot_summary_table_figure(df: pd.DataFrame, save_path: str):
@@ -138,15 +161,47 @@ def main():
         ci_results,
         metrics=['roc_auc', 'average_precision', 'balanced_accuracy', 'f1'],
         save_path=os.path.join(figures_dir, 'rq3_full_comparison.png'),
-        title='RQ3: Baseline vs Longitudinal – Test Set (95% CI)',
+        title='RQ3: Baseline vs Longitudinal vs MRI – Test Set (95% CI)',
     )
+    plot_combined_roc(results_dir, figures_dir)
 
     # Summary table
     df = build_summary_table(results)
-    df.to_csv(os.path.join(results_dir, 'rq3_summary.csv'), index=False)
+    summary_csv = os.path.join(results_dir, 'rq3_summary.csv')
+    df.to_csv(summary_csv, index=False)
     plot_summary_table_figure(
         df, os.path.join(figures_dir, 'rq3_summary_table.png')
     )
+
+    # Track comparison summary in MLflow
+    adni_df = df[df['model'] != 'MRI_CNN']
+    best_row = (adni_df.sort_values('roc_auc', ascending=False).iloc[0]
+                if not adni_df.empty else df.sort_values('roc_auc', ascending=False).iloc[0])
+    with start_run(
+        'ADNI_RQ3',
+        'RQ3_Model_Comparison',
+        tags={
+            'stage': 'comparison',
+            'best_adni_model': str(best_row['model']),
+            'n_models_compared': len(df),
+        },
+    ):
+        log_metrics({
+            'roc_auc': float(best_row['roc_auc']),
+            'average_precision': float(best_row['average_precision']),
+            'balanced_accuracy': float(best_row['balanced_accuracy']),
+            'f1': float(best_row['f1']),
+            'n_models_compared': float(len(df)),
+        })
+        log_artifact(summary_csv, artifact_path='reports')
+        for fig_name in ('rq3_combined_roc.png', 'rq3_full_comparison.png', 'rq3_summary_table.png'):
+            log_artifact(os.path.join(figures_dir, fig_name), artifact_path='figures')
+        try:
+            import mlflow
+            mlflow.log_table(df, artifact_file='reports/rq3_summary_table.json')
+        except Exception:
+            pass
+    end_run()
 
     # Print to console
     print('\n' + '=' * 70)

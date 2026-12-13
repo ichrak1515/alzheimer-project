@@ -12,6 +12,7 @@ data:
 cohort:
   min_visits: 2                # minimum number of visits per participant
   require_followup_months: 6   # minimum follow-up duration in months
+  landmark_month: 12           # observation window (months) to prevent censoring/length leakage
   cdr_mci_threshold: 0.5       # CDR global = 0.5 → included as MCI at baseline
   cdr_ad_threshold: 1.0        # CDR global ≥ 1.0 at any follow-up → Converter
 
@@ -92,6 +93,17 @@ evaluation:
     - specificity
   bootstrap_iterations: 1000
   ci_alpha: 0.95
+
+# ── MRI Imaging Model (External Archive) ──────────────────────────────────────
+mri:
+  data_dir: "data/archive/Alzheimers disease MRI images"
+  classes: ["MCI", "AD"]       # binary classification matching MCI vs AD
+  img_size: 64
+  batch_size: 32
+  epochs: 25
+  patience: 7
+  lr: 0.001
+  n_splits: 5                  # subject-level StratifiedGroupKFold CV
 
 # ── Reproducibility ───────────────────────────────────────────────────────────
 seed: 42

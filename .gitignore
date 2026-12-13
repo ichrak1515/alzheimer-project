@@ -29,7 +29,8 @@ outputs/patients_stable_MCI_a_verifier.csv
 outputs/MCI_T24_followup_analysis.csv
 
 # Fichiers de données volumineux
-data/
+/data/
+/adni_rq3/data/
 *.zip
 *.nii
 *.nii.gz

@@ -11,16 +11,16 @@ Install dependencies:
 python -m pip install -r requirements.txt
 ```
 
-Run the experiments as usual:
+Run the complete tracked pipeline (or run each script individually):
 
 ```powershell
-python scripts\train_baseline.py --config config.yaml --no-shap
-python scripts\train_longitudinal.py --config config.yaml --model-type GRU
-python scripts\train_longitudinal.py --config config.yaml --model-type LSTM
-python scripts\compare_models.py --results-dir results
+.\.venv\Scripts\Activate.ps1
+python run_all.py --skip-tests
 ```
 
-Each training script records parameters, test metrics, and selected output artifacts under the local `mlruns/` directory. The tracking metadata is stored in the local `mlflow.db` SQLite database. Raw ADNI data is not copied into MLflow.
+This creates a structured parent run (`ADNI_RQ3_Full_Pipeline`) in the `ADNI_RQ3` experiment with one dedicated child run per model and unified metric names (`roc_auc`, `average_precision`, `balanced_accuracy`, `sensitivity`, `specificity`, `f1`, plus 95% CI bounds), epoch-by-epoch `train_loss`/`val_loss` curves, organized artifacts (`figures/`, `models/`, `reports/`, `predictions/`, `mlflow_model/`), and a final `RQ3_Model_Comparison` summary run.
+
+Each training script stores tracking metadata in `mlflow.db` (SQLite) and artifacts under `mlruns/`. Raw ADNI data is not copied into MLflow.
 
 Start the dashboard in a second PowerShell window:
 

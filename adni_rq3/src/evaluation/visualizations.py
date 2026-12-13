@@ -31,7 +31,7 @@ import seaborn as sns
 logger = logging.getLogger(__name__)
 
 # ── Style ─────────────────────────────────────────────────────────────────────
-PALETTE = ['#2196F3', '#FF5722', '#4CAF50', '#9C27B0', '#FF9800']
+PALETTE = ['#2196F3', '#FF5722', '#4CAF50', '#9C27B0', '#FF9800', '#009688', '#795548']
 STYLE_KWARGS = dict(dpi=150, bbox_inches='tight')
 
 plt.rcParams.update({

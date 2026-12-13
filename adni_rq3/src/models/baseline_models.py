@@ -87,7 +87,7 @@ class LogisticRegressionModel:
 
 class RandomForestModel:
     """
-    Random Forest with class-balancing and probability calibration.
+    Random Forest with class-balancing and optional Platt probability calibration.
 
     References:
       - Grassi et al. (2019) – ensemble methods for ADNI MCI conversion
@@ -95,8 +95,9 @@ class RandomForestModel:
 
     def __init__(self, n_estimators: int = 300, max_depth=None,
                  min_samples_leaf: int = 2, class_weight: str = 'balanced',
-                 random_state: int = 42, n_jobs: int = -1):
-        self.model = _RFC(
+                 calibrate: bool = False, random_state: int = 42,
+                 n_jobs: int = -1):
+        self.base_model = _RFC(
             n_estimators=n_estimators,
             max_depth=max_depth,
             min_samples_leaf=min_samples_leaf,
@@ -104,13 +105,20 @@ class RandomForestModel:
             random_state=random_state,
             n_jobs=n_jobs,
         )
+        self.model = self.base_model
+        self.calibrate = calibrate
         self.name = 'RandomForest'
-        self._calibrated = False
 
     def fit(self, X_train: np.ndarray, y_train: np.ndarray,
             X_val=None, y_val=None) -> 'RandomForestModel':
         logger.info(f'Fitting {self.name} on {X_train.shape[0]} samples...')
-        self.model.fit(X_train, y_train)
+        self.base_model.fit(X_train, y_train)
+        if self.calibrate and len(np.unique(y_train)) > 1:
+            cal = CalibratedClassifierCV(self.base_model, cv=3, method='sigmoid')
+            cal.fit(X_train, y_train)
+            self.model = cal
+        else:
+            self.model = self.base_model
         return self
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
@@ -120,19 +128,25 @@ class RandomForestModel:
         return (self.predict_proba(X) >= threshold).astype(int)
 
     def feature_importances(self) -> np.ndarray:
-        return self.model.feature_importances_
+        return self.base_model.feature_importances_
 
     def save(self, path: str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, 'wb') as f:
-            pickle.dump(self.model, f)
+            pickle.dump({'model': self.model, 'base_model': self.base_model}, f)
         logger.info(f'Saved {self.name} to {path}')
 
     @classmethod
     def load(cls, path: str) -> 'RandomForestModel':
         obj = cls()
         with open(path, 'rb') as f:
-            obj.model = pickle.load(f)
+            data = pickle.load(f)
+        if isinstance(data, dict) and 'model' in data:
+            obj.model = data['model']
+            obj.base_model = data.get('base_model', data['model'])
+        else:
+            obj.model = data
+            obj.base_model = data
         return obj
 
 

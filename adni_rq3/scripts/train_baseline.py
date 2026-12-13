@@ -46,7 +46,11 @@ from src.models.baseline_models import (
 from src.evaluation.metrics import (
     compute_metrics, bootstrap_ci, get_roc_curve, get_pr_curve
 )
-from src.ops.tracking import start_run, log_config, log_metrics, log_artifact, end_run
+from src.ops.tracking import (
+    start_run, log_config, log_tags, log_metrics, log_ci_metrics,
+    log_training_history, log_artifact, log_sklearn_model, log_pytorch_model,
+    end_run,
+)
 from src.evaluation.visualizations import (
     plot_roc_curves, plot_pr_curves, plot_metric_comparison,
     plot_feature_importance, plot_confusion_matrix, plot_training_curves,
@@ -82,14 +86,6 @@ def load_config(path: str) -> dict:
 def main():
     args = parse_args()
     cfg = load_config(args.config)
-    start_run('ADNI_RQ3', 'baseline_models')
-    log_config(cfg)
-    try:
-        import mlflow
-        mlflow.log_param('pipeline_type', 'baseline_T0')
-        mlflow.log_param('data_source', 'real_ADNI')
-    except Exception:
-        pass
 
     data_dir = args.data_dir or cfg['data']['raw_dir']
     results_dir = args.results_dir or cfg['data']['results_dir']
@@ -117,6 +113,7 @@ def main():
         dxsum_df=dxsum_df,
         min_visits=cohort_cfg.get('min_visits', 2),
         require_followup_months=cohort_cfg.get('require_followup_months', 6),
+        landmark_month=cohort_cfg.get('landmark_month'),
     )
     validate_labels(labels_df)
 
@@ -198,9 +195,13 @@ def main():
         ),
     }
 
+    saved_model_paths = []
     for name, model in models.items():
         model.fit(X_train_np, y_train_np, X_val_np, y_val_np)
-        model.save(os.path.join(models_dir, f'{name}.pkl'))
+        ext = 'pt' if name == 'MLP' else 'pkl'
+        mpath = os.path.join(models_dir, f'{name}.{ext}')
+        model.save(mpath)
+        saved_model_paths.append(mpath)
 
     # ── 6. Evaluate ───────────────────────────────────────────────────────────
     logger.info('=== Step 6: Evaluating on test set ===')
@@ -209,9 +210,14 @@ def main():
     roc_data = {}
     pr_data = {}
 
+    preds_dir = os.path.join(results_dir, 'predictions')
+    os.makedirs(preds_dir, exist_ok=True)
+
     for name, model in models.items():
         y_prob = model.predict_proba(X_test_np)
         y_pred = (y_prob >= 0.5).astype(int)
+        np.savez(os.path.join(preds_dir, f'{name}.npz'),
+                 y_true=y_test_np, y_prob=y_prob)
 
         metrics = compute_metrics(y_test_np, y_pred, y_prob)
         ci = bootstrap_ci(y_test_np, y_prob,
@@ -274,6 +280,31 @@ def main():
         os.path.join(figures_dir, 'feature_importance_rf.png'),
     )
 
+    # Optional SHAP summary plot
+    if not args.no_shap:
+        try:
+            import shap
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+            explainer = shap.TreeExplainer(rf_model.base_model)
+            shap_vals = explainer.shap_values(X_test_np)
+            if isinstance(shap_vals, list):
+                sv = shap_vals[1]
+            elif getattr(shap_vals, 'ndim', 0) == 3:
+                sv = shap_vals[:, :, 1]
+            else:
+                sv = shap_vals
+            plt.figure(figsize=(8, 5))
+            shap.summary_plot(sv, X_test_np, feature_names=pipeline.feature_names_,
+                              show=False, max_display=15)
+            plt.tight_layout()
+            plt.savefig(os.path.join(figures_dir, 'shap_rf.png'), dpi=150, bbox_inches='tight')
+            plt.close()
+            logger.info('Saved SHAP summary plot to figures/shap_rf.png')
+        except Exception as exc:
+            logger.warning(f'SHAP plot skipped: {exc}')
+
     # Cohort summary
     n_total = merged_df['RID'].nunique()
     n_conv = int(labels_df['LABEL'].sum())
@@ -315,16 +346,73 @@ def main():
         row = {'model': model_name}
         row.update({k: v for k, v in m.items() if k not in ('tp', 'fp', 'tn', 'fn')})
         rows.append(row)
-    pd.DataFrame(rows).to_csv(
-        os.path.join(results_dir, 'baseline_metrics.csv'), index=False
-    )
+    baseline_csv = os.path.join(results_dir, 'baseline_metrics.csv')
+    pd.DataFrame(rows).to_csv(baseline_csv, index=False)
 
-    for model_name, model_metrics in all_test_results.items():
-        log_metrics(model_metrics, prefix=model_name)
-    log_artifact(out_path)
-    log_artifact(os.path.join(results_dir, 'baseline_metrics.csv'))
-    for model_name in models:
-        log_artifact(os.path.join(models_dir, f'{model_name}.pkl'))
+    # ── 9. Structured per-model MLflow runs (unified metric schema) ──────────
+    model_families = {
+        'LogisticRegression': 'linear',
+        'RandomForest': 'tree_ensemble',
+        'MLP': 'neural_net',
+    }
+    shared_figs = [
+        os.path.join(figures_dir, 'roc_baseline.png'),
+        os.path.join(figures_dir, 'pr_baseline.png'),
+        os.path.join(figures_dir, 'metric_comparison_baseline.png'),
+        os.path.join(figures_dir, 'cohort_summary.png'),
+        os.path.join(figures_dir, 'visit_distribution.png'),
+    ]
+    for idx, (model_name, model) in enumerate(models.items()):
+        mpath = saved_model_paths[idx]
+        with start_run(
+            'ADNI_RQ3',
+            f'{model_name}_T0',
+            tags={
+                'model_name': model_name,
+                'model_family': model_families.get(model_name, 'tabular'),
+                'modality': 'tabular_T0',
+                'cohort': 'ADNI_CDR_ITEM',
+                'landmark_months': cohort_cfg.get('landmark_month'),
+            },
+        ):
+            log_config(cfg.get('cohort', {}), prefix='cohort')
+            log_config(cfg.get('split', {}), prefix='split')
+            bl_key = {'LogisticRegression': 'logistic_regression',
+                      'RandomForest': 'random_forest', 'MLP': 'mlp'}[model_name]
+            log_config(bl_cfg.get(bl_key, {}), prefix='model')
+            log_config({
+                'n_train': int(X_train_np.shape[0]),
+                'n_val': int(X_val_np.shape[0]),
+                'n_test': int(X_test_np.shape[0]),
+                'n_features': int(X_train_np.shape[1]),
+                'features': pipeline.feature_names_,
+                'converter_rate_test': round(float(y_test_np.mean()), 4),
+            }, prefix='dataset')
+
+            log_metrics(all_test_results[model_name])
+            log_ci_metrics(all_ci_results[model_name])
+
+            if hasattr(model, 'train_losses_') and model.train_losses_:
+                log_training_history(model.train_losses_, getattr(model, 'val_losses_', None))
+                log_artifact(os.path.join(figures_dir, f'loss_{model_name}.png'), artifact_path='figures')
+
+            log_artifact(os.path.join(figures_dir, f'cm_{model_name}.png'), artifact_path='figures')
+            if model_name == 'RandomForest':
+                log_artifact(os.path.join(figures_dir, 'feature_importance_rf.png'), artifact_path='figures')
+                log_artifact(os.path.join(figures_dir, 'shap_rf.png'), artifact_path='figures')
+            for fpath in shared_figs:
+                log_artifact(fpath, artifact_path='figures')
+
+            log_artifact(out_path, artifact_path='reports')
+            log_artifact(baseline_csv, artifact_path='reports')
+            log_artifact(os.path.join(preds_dir, f'{model_name}.npz'), artifact_path='predictions')
+            log_artifact(mpath, artifact_path='models')
+
+            if model_name == 'MLP':
+                log_pytorch_model(getattr(model, 'net_', None), name='mlflow_model')
+            else:
+                log_sklearn_model(getattr(model, 'model', None), name='mlflow_model')
+
     end_run()
     logger.info('=== Baseline training complete ===')
     return serializable
